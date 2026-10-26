@@ -178,6 +178,7 @@ if(SYSTEMSTAR_BUILD_TESTS)
         backend/network/Socket.cpp
         backend/network/TCPServer.cpp
         backend/network/Session.cpp
+        backend/network/PacketBuffer.cpp
     )
 
     target_include_directories(test_session PRIVATE
@@ -201,6 +202,7 @@ if(SYSTEMSTAR_BUILD_TESTS)
         backend/network/TCPServer.cpp
         backend/network/Session.cpp
         backend/network/ConnectionManager.cpp
+        backend/network/PacketBuffer.cpp
     )
 
     target_include_directories(test_connection_manager PRIVATE
