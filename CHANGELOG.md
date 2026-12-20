@@ -542,3 +542,40 @@ Config [1.2] completado y validado.
 Estado:
 
 COMPLETADO
+
+---
+
+[0.1.0] — Config — Corrección de pruebas
+
+Añadido
+
+tests/data/config_valid.conf
+tests/data/config_invalid_port.conf
+tests/data/config_invalid_value.conf
+
+Modificado
+
+CMakeLists.txt
+
+Cambios
+
+- Añadidos los archivos de datos usados por test_config.
+- Configurado test_config para ejecutarse desde la raíz del proyecto.
+- Corregida la resolución relativa de los fixtures de configuración.
+
+Tests
+
+Comando:
+
+cmake -S . -B build
+cmake --build build
+ctest --test-dir build --output-on-failure
+
+Resultado
+
+- 10/10 tests passed
+- 0 tests failed
+
+Estado
+
+COMPLETADO

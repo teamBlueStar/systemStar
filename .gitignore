@@ -38,6 +38,8 @@ logs/
 *.sqlite3
 database/
 data/
+!tests/data/
+!tests/data/*.conf
 
 # Configuración privada
 .env

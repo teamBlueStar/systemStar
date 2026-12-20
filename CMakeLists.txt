@@ -130,6 +130,9 @@ if(SYSTEMSTAR_BUILD_TESTS)
         NAME test_config
         COMMAND test_config
     )
+    set_tests_properties(test_config PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    )
 
     add_executable(test_socket
         tests/test_socket.cpp
