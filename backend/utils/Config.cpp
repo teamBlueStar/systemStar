@@ -2,6 +2,7 @@
 
 #include <fstream>
 #include <string>
+#include <utility>
 
 namespace {
 
@@ -47,8 +48,12 @@ bool parsePort(const std::string& value, int& port)
 
 Config::Config()
     : serverPort(5000),
+      httpPort(8080),
+      bindAddress("127.0.0.1"),
+      httpBindAddress("127.0.0.1"),
       logLevel("INFO"),
-      dataPath("database/")
+      dataPath("database/"),
+      databasePath("data/systemstar.sqlite3")
 {
 }
 
@@ -61,6 +66,10 @@ bool Config::load(const std::string& filename)
     }
 
     int newServerPort = serverPort;
+    int newHttpPort = httpPort;
+    std::string newBindAddress = bindAddress;
+    std::string newHttpBindAddress = httpBindAddress;
+    std::string newDatabasePath = databasePath;
 
     std::string currentSection;
     std::string line;
@@ -113,6 +122,39 @@ bool Config::load(const std::string& filename)
 
             newServerPort = parsedPort;
         }
+
+        if (currentSection == "server" &&
+            key == "http_port") {
+            int parsedPort = 0;
+
+            if (!parsePort(value, parsedPort)) {
+                return false;
+            }
+
+            newHttpPort = parsedPort;
+        }
+
+        if (currentSection == "server" &&
+            (key == "bind_address" || key == "http_bind_address")) {
+            if (value.empty()) {
+                return false;
+            }
+
+            if (key == "bind_address") {
+                newBindAddress = value;
+            } else {
+                newHttpBindAddress = value;
+            }
+        }
+
+        if (currentSection == "database" &&
+            key == "sqlite_path") {
+            if (value.empty()) {
+                return false;
+            }
+
+            newDatabasePath = value;
+        }
     }
 
     if (file.bad()) {
@@ -120,6 +162,10 @@ bool Config::load(const std::string& filename)
     }
 
     serverPort = newServerPort;
+    httpPort = newHttpPort;
+    bindAddress = std::move(newBindAddress);
+    httpBindAddress = std::move(newHttpBindAddress);
+    databasePath = std::move(newDatabasePath);
 
     return true;
 }
@@ -127,6 +173,21 @@ bool Config::load(const std::string& filename)
 int Config::getServerPort() const
 {
     return serverPort;
+}
+
+int Config::getHttpPort() const
+{
+    return httpPort;
+}
+
+std::string Config::getBindAddress() const
+{
+    return bindAddress;
+}
+
+std::string Config::getHttpBindAddress() const
+{
+    return httpBindAddress;
 }
 
 std::string Config::getLogLevel() const
@@ -137,4 +198,9 @@ std::string Config::getLogLevel() const
 std::string Config::getDataPath() const
 {
     return dataPath;
+}
+
+std::string Config::getDatabasePath() const
+{
+    return databasePath;
 }

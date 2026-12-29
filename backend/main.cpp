@@ -2,15 +2,24 @@
  * inicio de @systemStar operador central de @BlueStarcompany
  *
  **/
+#include "api/ApiServer.h"
 #include "network/TCPServer.h"
+#include "repositories/PositionRepository.h"
 #include "utils/Config.h"
 
 #include <charconv>
+#include <atomic>
 #include <csignal>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <exception>
 #include <iostream>
+#include <memory>
+#include <pthread.h>
 #include <string>
 #include <string_view>
+#include <thread>
 
 namespace {
 
@@ -25,9 +34,11 @@ void printUsage(const char* executable)
 {
     std::cout
         << "Uso: " << executable
-        << " [--config ARCHIVO] [--bind DIRECCION] [--port PUERTO]\n"
+        << " [--config ARCHIVO] [--bind DIRECCION] [--port PUERTO]"
+        << " [--http-bind DIRECCION] [--http-port PUERTO]\n"
         << "Por defecto: config/systemstar.conf.example, "
-        << "127.0.0.1 y el puerto indicado en la configuración.\n";
+        << "TCP en 127.0.0.1 y HTTP en 127.0.0.1.\n"
+        << "La API móvil requiere SYSTEMSTAR_MOBILE_TOKEN.\n";
 }
 
 bool parsePort(std::string_view value, std::uint16_t& port)
@@ -54,8 +65,12 @@ bool parsePort(std::string_view value, std::uint16_t& port)
 int main(int argc, char* argv[])
 {
     std::string configPath = "config/systemstar.conf.example";
-    std::string bindAddress = "127.0.0.1";
+    std::string bindAddress;
+    std::string httpBindAddress;
+    bool bindAddressOverridden = false;
+    bool httpBindAddressOverridden = false;
     std::uint16_t portOverride = 0;
+    std::uint16_t httpPortOverride = 0;
 
     for (int i = 1; i < argc; ++i) {
         const std::string_view argument(argv[i]);
@@ -67,7 +82,9 @@ int main(int argc, char* argv[])
 
         if (argument == "--config" ||
             argument == "--bind" ||
-            argument == "--port") {
+            argument == "--port" ||
+            argument == "--http-bind" ||
+            argument == "--http-port") {
             if (i + 1 >= argc) {
                 std::cerr << "Falta el valor para " << argument << ".\n";
                 printUsage(argv[0]);
@@ -80,7 +97,15 @@ int main(int argc, char* argv[])
                 configPath = value;
             } else if (argument == "--bind") {
                 bindAddress = value;
-            } else if (!parsePort(value, portOverride)) {
+                bindAddressOverridden = true;
+            } else if (argument == "--http-bind") {
+                httpBindAddress = value;
+                httpBindAddressOverridden = true;
+            } else if (!parsePort(
+                           value,
+                           argument == "--http-port"
+                               ? httpPortOverride
+                               : portOverride)) {
                 std::cerr << "Puerto inválido: " << value
                           << " (debe estar entre 1 y 65535).\n";
                 return 2;
@@ -101,9 +126,68 @@ int main(int argc, char* argv[])
         return 1;
     }
 
+    if (!bindAddressOverridden) {
+        bindAddress = config.getBindAddress();
+    }
+    if (!httpBindAddressOverridden) {
+        httpBindAddress = config.getHttpBindAddress();
+    }
+
+    const char* tokenEnvironment = std::getenv("SYSTEMSTAR_MOBILE_TOKEN");
+    if (!tokenEnvironment || std::string_view(tokenEnvironment).size() < 32) {
+        std::cerr << "Define SYSTEMSTAR_MOBILE_TOKEN con al menos 32 caracteres "
+                     "aleatorios antes de iniciar.\n";
+        return 1;
+    }
+    const char* dashboardTokenEnvironment =
+        std::getenv("SYSTEMSTAR_DASHBOARD_TOKEN");
+    if (!dashboardTokenEnvironment ||
+        std::string_view(dashboardTokenEnvironment).size() < 32) {
+        std::cerr << "Define SYSTEMSTAR_DASHBOARD_TOKEN con al menos 32 caracteres "
+                     "aleatorios antes de iniciar.\n";
+        return 1;
+    }
+    if (std::string_view(tokenEnvironment) ==
+        std::string_view(dashboardTokenEnvironment)) {
+        std::cerr << "SYSTEMSTAR_MOBILE_TOKEN y SYSTEMSTAR_DASHBOARD_TOKEN "
+                     "deben ser diferentes.\n";
+        return 1;
+    }
+
+    const char* webOriginEnvironment = std::getenv("SYSTEMSTAR_WEB_ORIGIN");
+    const std::string webOrigin = webOriginEnvironment
+        ? webOriginEnvironment
+        : "http://localhost:5173";
+
     const auto port = portOverride != 0
         ? portOverride
         : static_cast<std::uint16_t>(config.getServerPort());
+    const auto httpPort = httpPortOverride != 0
+        ? httpPortOverride
+        : static_cast<std::uint16_t>(config.getHttpPort());
+
+    std::unique_ptr<systemstar::PositionRepository> positions;
+    try {
+        positions = std::make_unique<systemstar::PositionRepository>(
+            config.getDatabasePath());
+    } catch (const std::exception& error) {
+        std::cerr << "No se pudo iniciar el almacenamiento de posiciones: "
+                  << error.what() << '\n';
+        return 1;
+    }
+
+    systemstar::ApiServer api(
+        *positions,
+        tokenEnvironment,
+        dashboardTokenEnvironment,
+        webOrigin);
+
+    if (!api.bind(httpBindAddress, httpPort)) {
+        std::cerr << "No se pudo iniciar la API HTTP en "
+                  << httpBindAddress << ':' << httpPort
+                  << ". Verifica la dirección y que el puerto esté libre.\n";
+        return 1;
+    }
 
     systemstar::TCPServer server;
     if (!server.start(bindAddress, port, 16)) {
@@ -112,6 +196,11 @@ int main(int argc, char* argv[])
                   << ". Verifica la dirección y que el puerto esté libre.\n";
         return 1;
     }
+
+    sigset_t workerSignals;
+    sigemptyset(&workerSignals);
+    sigaddset(&workerSignals, SIGINT);
+    sigaddset(&workerSignals, SIGTERM);
 
     struct sigaction signalAction {};
     signalAction.sa_handler = handleSignal;
@@ -124,18 +213,33 @@ int main(int argc, char* argv[])
         return 1;
     }
 
+    std::atomic<bool> shuttingDown{false};
+    std::thread apiThread([&] {
+        const int signalMaskResult =
+            pthread_sigmask(SIG_BLOCK, &workerSignals, nullptr);
+        if (signalMaskResult != 0) {
+            std::cerr << "No se pudieron bloquear señales en el hilo HTTP: "
+                      << std::strerror(signalMaskResult) << '\n';
+        }
+        if (!api.listenAfterBind() && !shuttingDown.load()) {
+            std::cerr << "La API HTTP dejó de escuchar inesperadamente.\n";
+        }
+    });
+
     std::cout << "systemStar escuchando en "
               << bindAddress << ':' << port
-              << " (Ctrl+C para detener).\n"
-              << "Modo TCP básico: recibe bytes, sin decodificar protocolos GPS.\n";
+              << " (TCP) y " << httpBindAddress << ':' << httpPort
+              << " (HTTP). Ctrl+C para detener.\n"
+              << "API móvil: POST /api/v1/mobile/positions; "
+              << "consulta: GET /api/v1/positions/latest.\n";
 
+    int exitCode = 0;
     while (serverRunning) {
         systemstar::Socket client = server.accept();
         if (!client.valid()) {
             if (serverRunning) {
                 std::cerr << "Falló la aceptación de una conexión TCP.\n";
-                server.stop();
-                return 1;
+                exitCode = 1;
             }
             break;
         }
@@ -165,6 +269,9 @@ int main(int argc, char* argv[])
     }
 
     server.stop();
+    shuttingDown.store(true);
+    api.stop();
+    apiThread.join();
     std::cout << "systemStar detenido.\n";
-    return 0;
+    return exitCode;
 }

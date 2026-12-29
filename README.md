@@ -7,30 +7,57 @@ systemStar es una plataforma modular para la gestión, monitoreo y rastreo de di
 
 Inicio local
 
-Requiere CMake y un compilador C++20. Desde la raíz del proyecto:
+Instala las dependencias en Ubuntu:
 
 ```bash
+sudo apt update
+sudo apt install cmake g++ pkg-config openssl libcpp-httplib-dev nlohmann-json3-dev libsqlite3-dev
+```
+
+Define un token de desarrollo y ejecuta el servidor:
+
+```bash
+export SYSTEMSTAR_MOBILE_TOKEN="$(openssl rand -hex 32)"
+export SYSTEMSTAR_DASHBOARD_TOKEN="$(openssl rand -hex 32)"
 ./start-server.sh
 ```
 
-El comando configura y compila el servidor si hace falta, y lo inicia en
-`127.0.0.1:5027`. Para detenerlo, usa `Ctrl+C`. También se puede elegir la
-dirección, el puerto o un archivo de configuración:
+El script compila y levanta el listener TCP (5027), la API HTTP (8080) y la
+base SQLite en `data/systemstar.sqlite3`. Por defecto HTTP solo escucha en
+`127.0.0.1`. Para probar con un Android en la misma red Wi-Fi:
 
 ```bash
-./start-server.sh --bind 127.0.0.1 --port 5027
-./start-server.sh --config config/systemstar.conf.example
+./start-server.sh --http-bind 0.0.0.0
 ```
 
-Por defecto solo escucha conexiones locales. Para probar desde otro equipo de
-la red se puede usar `--bind 0.0.0.0`, pero eso expone el puerto a la red local
-y requiere permitirlo en el firewall.
+En otra terminal se puede simular una ubicación (sustituye `TOKEN` por el
+valor de `SYSTEMSTAR_MOBILE_TOKEN`):
 
-Este inicio es un listener TCP básico: acepta una conexión a la vez y cuenta
-los bytes recibidos. Todavía no decodifica protocolos de GPS, guarda
-posiciones, ofrece una API HTTP ni requiere una conexión cloud. Antes de usar
-dispositivos GPS reales hacen falta el protocolo compatible, persistencia y
-configuración de red/firewall.
+```bash
+curl -X POST http://127.0.0.1:8080/api/v1/mobile/positions \
+  -H "Authorization: Bearer $SYSTEMSTAR_MOBILE_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{\"deviceId\":\"android-test\",\"latitude\":19.4326,\"longitude\":-99.1332,\"accuracyMeters\":8,\"recordedAtMs\":$(date +%s%3N)}"
+
+curl http://127.0.0.1:8080/api/v1/positions/latest \
+  -H "Authorization: Bearer $SYSTEMSTAR_DASHBOARD_TOKEN"
+```
+
+La API valida y conserva la última posición por dispositivo (todavía no guarda
+historial de recorridos). BlueTrack consulta esos puntos desde su API de servidor
+y refresca los vehículos cada cinco segundos. Configura en el proceso de
+`api-server` de BlueTrack `SYSTEMSTAR_API_URL` (por ejemplo,
+`http://127.0.0.1:8080`) y `SYSTEMSTAR_DASHBOARD_TOKEN`; el navegador no recibe
+ese token. El `deviceId` enviado desde Android debe coincidir con el dispositivo
+asignado al vehículo en BlueTrack.
+
+La aplicación Android nativa aún no está implementada. La API de SystemStar
+tampoco tiene TLS ni tokens individuales por dispositivo: para el VPS no
+expongas HTTP directamente a Internet; usa un proxy HTTPS y configura
+autenticación por dispositivo antes de producción. El puerto TCP de
+rastreadores físicos sigue siendo independiente. No se requiere un servicio
+cloud; el VPS solo debe ser accesible por los móviles cuando estén fuera de la
+red local.
 
 ---
 

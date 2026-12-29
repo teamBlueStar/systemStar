@@ -2,13 +2,14 @@
 # No guardes credenciales, tokens o claves privadas en Git.
 
 [server]
-bind_address=0.0.0.0
+bind_address=127.0.0.1
+http_bind_address=127.0.0.1
 tcp_port=5027
 http_port=8080
 
 [database]
-backend=postgresql
-connection_env=DATABASE_URL
+backend=sqlite
+sqlite_path=data/systemstar.sqlite3
 
 [telemetry]
 deduplicate_seconds=30

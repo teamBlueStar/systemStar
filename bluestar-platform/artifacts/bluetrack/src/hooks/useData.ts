@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { MOCK_VEHICLES, MOCK_ALERTS, Vehicle, Alert } from '../data/mock';
+import { MOCK_ALERTS, Vehicle, Alert } from '../data/mock';
 import { useAuthContext } from '@/contexts/AuthContext';
 
 interface AppContextType {
@@ -21,10 +21,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setVehicles([]);
       return;
     }
-    fetch('/api/fleet/vehicles', { credentials: 'include' })
-      .then((response) => response.ok ? response.json() : [])
-      .then((rows: Array<Record<string, unknown>>) => {
-        if (rows.length === 0) return;
+
+    let cancelled = false;
+    let requestPending = false;
+    const refreshVehicles = async () => {
+      if (requestPending) return;
+      requestPending = true;
+      try {
+        const response = await fetch('/api/fleet/vehicles', { credentials: 'include' });
+        if (!response.ok) {
+          throw new Error(`No se pudieron cargar vehículos (${response.status})`);
+        }
+        const rows: Array<Record<string, unknown>> = await response.json();
+        if (cancelled) return;
         setVehicles(rows.map((row) => ({
           id: String(row.id),
           name: String(row.name || 'Vehículo'),
@@ -43,24 +52,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           fuelLevel: 0,
           clientId: String(row.clientId || ''),
         })));
-      })
-      .catch(() => {});
-
-    const interval = setInterval(() => {
-      setVehicles(prev => prev.map(v => {
-        if (v.status === 'moving' || v.status === 'alarm') {
-          return {
-            ...v,
-            lat: v.lat + (Math.random() * 0.002 - 0.001),
-            lng: v.lng + (Math.random() * 0.002 - 0.001),
-            speed: Math.max(10, v.speed + (Math.random() * 10 - 5)),
-            lastSeen: new Date().toISOString()
-          };
+      } catch (error) {
+        if (!cancelled) {
+          console.error('Error al actualizar ubicaciones de vehículos:', error);
         }
-        return v;
-      }));
-    }, 5000);
-    return () => clearInterval(interval);
+      } finally {
+        requestPending = false;
+      }
+    };
+
+    void refreshVehicles();
+    const interval = setInterval(() => void refreshVehicles(), 5000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
   }, [isAuthenticated]);
 
   const markAsRead = (id: string) => {

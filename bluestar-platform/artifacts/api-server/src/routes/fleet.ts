@@ -57,13 +57,99 @@ function serializeVehicle(row: any) {
   };
 }
 
+interface SystemStarPosition {
+  deviceId: string;
+  latitude: number;
+  longitude: number;
+  recordedAtMs: number;
+  speedMetersPerSecond: number | null;
+}
+
+function isSystemStarPosition(value: unknown): value is SystemStarPosition {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+
+  const record = value as Record<string, unknown>;
+  return typeof record.deviceId === "string" &&
+    Number.isFinite(record.latitude) &&
+    Number.isFinite(record.longitude) &&
+    Number.isSafeInteger(record.recordedAtMs) &&
+    (record.speedMetersPerSecond === null ||
+      Number.isFinite(record.speedMetersPerSecond));
+}
+
+async function getSystemStarPositions(): Promise<SystemStarPosition[] | null> {
+  const apiUrl = process.env.SYSTEMSTAR_API_URL;
+  const dashboardToken = process.env.SYSTEMSTAR_DASHBOARD_TOKEN;
+
+  if (!apiUrl && !dashboardToken) {
+    return null;
+  }
+  if (!apiUrl || !dashboardToken) {
+    throw new Error("SYSTEMSTAR_API_URL y SYSTEMSTAR_DASHBOARD_TOKEN deben configurarse juntos");
+  }
+
+  const response = await fetch(
+    `${apiUrl.replace(/\/+$/, "")}/api/v1/positions/latest`,
+    {
+      headers: { Authorization: `Bearer ${dashboardToken}` },
+      signal: AbortSignal.timeout(3000),
+    },
+  );
+  if (!response.ok) {
+    throw new Error(`SystemStar respondió HTTP ${response.status}`);
+  }
+
+  const data: unknown = await response.json();
+  if (!Array.isArray(data) || !data.every(isSystemStarPosition)) {
+    throw new Error("SystemStar devolvió posiciones con formato inválido");
+  }
+  return data;
+}
+
 fleetRouter.get("/fleet/vehicles", async (req, res): Promise<void> => {
   if (rejectUnauthenticated(req, res)) return;
   const clientId = scopedClientId(req);
   const rows = await db.select().from(vehiclesTable).where(
     clientId ? eq(vehiclesTable.clientId, clientId) : undefined,
   ).orderBy(vehiclesTable.name);
-  res.json(rows.map(serializeVehicle));
+
+  let positions: SystemStarPosition[] | null;
+  try {
+    positions = await getSystemStarPositions();
+  } catch (error) {
+    console.error("No se pudieron consultar posiciones de SystemStar:", error);
+    res.status(502).json({ error: "SystemStar no está disponible" });
+    return;
+  }
+
+  const positionsByDevice = new Map(
+    (positions || []).map((position) => [position.deviceId, position]),
+  );
+  const currentTime = Date.now();
+  const vehicles = rows.map((row) => {
+    const position = row.deviceId === null
+      ? undefined
+      : positionsByDevice.get(String(row.deviceId));
+    if (!position) {
+      return serializeVehicle(row);
+    }
+
+    const ageMs = currentTime - position.recordedAtMs;
+    const isFresh = ageMs >= -5 * 60 * 1000 && ageMs <= 60 * 1000;
+    const speedKmh = (position.speedMetersPerSecond || 0) * 3.6;
+    return serializeVehicle({
+      ...row,
+      lat: position.latitude,
+      lng: position.longitude,
+      speed: Math.round(speedKmh),
+      status: isFresh ? (speedKmh > 2 ? "moving" : "stopped") : "offline",
+      lastSeen: new Date(position.recordedAtMs),
+    });
+  });
+
+  res.json(vehicles);
 });
 
 fleetRouter.post("/fleet/vehicles", async (req, res): Promise<void> => {

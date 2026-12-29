@@ -9,6 +9,11 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(SYSTEMSTAR_BUILD_TESTS "Build systemStar tests" ON)
 option(SYSTEMSTAR_BUILD_TOOLS "Build systemStar command-line tools" OFF)
 
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(CPP_HTTPLIB REQUIRED IMPORTED_TARGET cpp-httplib>=0.14)
+find_package(nlohmann_json 3.11 CONFIG REQUIRED)
+find_package(SQLite3 REQUIRED)
+
 file(GLOB_RECURSE SYSTEMSTAR_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/backend/*.cpp"
 )
@@ -17,6 +22,12 @@ add_executable(systemStar ${SYSTEMSTAR_SOURCES})
 
 target_include_directories(systemStar PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/backend"
+)
+
+target_link_libraries(systemStar PRIVATE
+    PkgConfig::CPP_HTTPLIB
+    nlohmann_json::nlohmann_json
+    SQLite::SQLite3
 )
 
 if(MSVC)
@@ -236,6 +247,33 @@ if(SYSTEMSTAR_BUILD_TESTS)
     add_test(
         NAME test_packet_buffer
         COMMAND test_packet_buffer
+    )
+
+    add_executable(test_mobile_api
+        tests/test_mobile_api.cpp
+        backend/api/ApiServer.cpp
+        backend/repositories/PositionRepository.cpp
+    )
+
+    target_include_directories(test_mobile_api PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/backend"
+    )
+
+    target_link_libraries(test_mobile_api PRIVATE
+        PkgConfig::CPP_HTTPLIB
+        nlohmann_json::nlohmann_json
+        SQLite::SQLite3
+    )
+
+    if(MSVC)
+        target_compile_options(test_mobile_api PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(test_mobile_api PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+
+    add_test(
+        NAME test_mobile_api
+        COMMAND test_mobile_api
     )
 endif()
 
