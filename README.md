@@ -5,6 +5,35 @@ systemStar es una plataforma modular para la gestión, monitoreo y rastreo de di
 
 ---
 
+Inicio local
+
+Requiere CMake y un compilador C++20. Desde la raíz del proyecto:
+
+```bash
+./start-server.sh
+```
+
+El comando configura y compila el servidor si hace falta, y lo inicia en
+`127.0.0.1:5027`. Para detenerlo, usa `Ctrl+C`. También se puede elegir la
+dirección, el puerto o un archivo de configuración:
+
+```bash
+./start-server.sh --bind 127.0.0.1 --port 5027
+./start-server.sh --config config/systemstar.conf.example
+```
+
+Por defecto solo escucha conexiones locales. Para probar desde otro equipo de
+la red se puede usar `--bind 0.0.0.0`, pero eso expone el puerto a la red local
+y requiere permitirlo en el firewall.
+
+Este inicio es un listener TCP básico: acepta una conexión a la vez y cuenta
+los bytes recibidos. Todavía no decodifica protocolos de GPS, guarda
+posiciones, ofrece una API HTTP ni requiere una conexión cloud. Antes de usar
+dispositivos GPS reales hacen falta el protocolo compatible, persistencia y
+configuración de red/firewall.
+
+---
+
 Objetivos
 
 - Construir un servidor GPS de alto rendimiento.
